@@ -136,8 +136,11 @@ public class Deliverer {
             for (Future<Outcome> f : sending) {
                 try {
                     record(f.get(), now);
-                } catch (Exception e) {
-                    log.error("a delivery's outcome couldn't be recorded", e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("interrupted while delivering", e);
+                } catch (java.util.concurrent.ExecutionException e) {
+                    log.error("a delivery's outcome couldn't be worked out", e.getCause());
                 }
             }
             return due.size();
@@ -227,7 +230,7 @@ public class Deliverer {
         jdbc.sql("""
                         update webhook_deliveries set status = :status, reason = :reason, attempts = :attempts,
                             last_status = coalesce(:code, last_status), next_at = coalesce(:next, next_at),
-                            finished_at = case when :status = 'pending' then null else :now end
+                            finished_at = case when :status = 'pending' then null else cast(:now as timestamptz) end
                         where id = :id""")
                 .param("status", o.status()).param("reason", o.reason()).param("attempts", attempts)
                 .param("code", o.httpStatus()).param("next", o.nextAt() == null ? null : Timestamp.from(o.nextAt()))

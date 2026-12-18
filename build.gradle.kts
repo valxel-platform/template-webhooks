@@ -74,6 +74,8 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.test {
     useJUnitPlatform()
     finalizedBy(tasks.jacocoTestReport)
+    // A failing test's message in CI's log, not just its line.
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     // The performance smoke test runs only when perf.yml passes -Dperf.out=<file>.
     System.getProperty("perf.out")?.let { systemProperty("perf.out", it) }
 }
