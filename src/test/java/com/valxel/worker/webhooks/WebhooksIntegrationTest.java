@@ -23,6 +23,7 @@ import java.net.ConnectException;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -67,7 +68,8 @@ class WebhooksIntegrationTest {
 
     private final List<Sent> sent = new ArrayList<>();
     private long offset;
-    private Instant now = Instant.parse("2026-06-01T12:00:00Z");
+    // Deliveries are due from the database's clock: start just after it (whole seconds, as Postgres keeps them).
+    private Instant now = Instant.now().plusSeconds(1).truncatedTo(ChronoUnit.SECONDS);
 
     @BeforeEach
     void clean() throws Exception {
