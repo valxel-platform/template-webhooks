@@ -70,12 +70,13 @@ class WebhooksIntegrationTest {
 
     private final List<Sent> sent = new ArrayList<>();
     private long offset;
-    // Deliveries are due from the database's clock when they're queued: start well after it (whole
-    // seconds, so times compare exactly with what Postgres keeps). The first retry is 30 s away.
-    private Instant now = Instant.now().plusSeconds(10).truncatedTo(ChronoUnit.SECONDS);
+    private Instant now;
 
     @BeforeEach
     void clean() throws Exception {
+        // Deliveries are due from the database's clock when they're queued: start after it, once the
+        // context is up (whole seconds, so times compare exactly with Postgres). The first retry is 30 s away.
+        now = Instant.now().plusSeconds(5).truncatedTo(ChronoUnit.SECONDS);
         jdbc.sql("truncate webhook_deliveries, webhook_messages, webhook_subscriptions, applied_events").update();
         reset(transport, auditor);
         sent.clear();
