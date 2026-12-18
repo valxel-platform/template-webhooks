@@ -1,0 +1,42 @@
+# The template conformance suite (.github/scripts/conformance.py, managed by the platform): the built
+# image does what every webhooks repo must. It starts against its own database and Kafka; a partner's
+# subscription and then a message for it arrive on its topic: the worker applies both, continuing the
+# trace (the subscription audited as the person who saved it); its deliverer reads the product's
+# delivery flag for the tenant and counts what it did. The URL is on .invalid, so nothing leaves CI.
+image: "template-webhooks:ci"  # the tag CI builds
+command: "./gradlew bootRun"  # conformance.py local: the app as a process
+# It serves no HTTP (no endpoints: nothing calls a worker), so it is up once Spring says so.
+ready_log: "Started Application"
+# No HTTP server, so no /metrics: product events are read from the summary line, printed once a minute.
+events_from: logs
+start_s: 120
+postgres: "postgres:17-alpine"
+kafka: "apache/kafka:4.1.0"
+env:
+  DATABASE_URL: "{postgres_jdbc}"
+  DATABASE_USER: postgres
+  DATABASE_PASSWORD: "{postgres_password}"
+  KAFKA_BOOTSTRAP: "{kafka}"
+  WORKER_TOPICS: conformance.template-service.webhooks.v1
+  WEBHOOKS_SIGNING_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="  # 32 zero bytes: CI only, plainly not a secret
+  WEBHOOKS_POLL: PT1S
+  AUDIT_SINK: log
+  FLAGS_URL: "{ofrep}"
+  PRODUCT: conformance
+  ENVIRONMENT: ci
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: "{otlp}/v1/traces"
+steps:
+  - produce:
+      topic: conformance.template-service.webhooks.v1
+      key: acme
+      value: {specversion: "1.0", id: e-1, source: conformance/partners-api, type: valxel.webhooks.subscription.saved.v1,
+              time: "2026-11-04T12:00:00Z",
+              data: {id: sub-1, tenant: acme, url: "https://partner.invalid/hooks", events: [order.shipped], saved_by: u-1}}
+    wait_s: 2
+  - produce:
+      topic: conformance.template-service.webhooks.v1
+      key: acme
+      value: {specversion: "1.0", id: e-2, source: conformance/orders-api, type: valxel.webhooks.message.v1,
+              time: "2026-11-04T12:00:01Z", data: {id: m-1, tenant: acme, type: order.shipped, data: {order: o-1}}}
+    wait_s: 65   # past the first summary line
+checks: [audit, tracing, flags, events]

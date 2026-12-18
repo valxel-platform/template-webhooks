@@ -1,0 +1,17 @@
+# OpenChoreo workload descriptor: how this worker runs and what it may reach. The build turns it
+# into the component's Workload; OpenChoreo creates the network policies from it.
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: template-webhooks
+# No endpoints: nothing calls a worker (VX-17). Health and metrics are on the platform's port only.
+endpoints: []
+# Egress: partners' URLs are anywhere on the public internet, on https. The worker itself refuses
+# every address that isn't public (webhooks.Destinations), whatever a name resolves to.
+configurations:
+  env:
+    - name: WORKER_TOPICS
+      value: local.template-service.webhooks.v1   # <product>.<service>.webhooks.v1
+    # base64, 32 bytes or more; the product's service holds the same key to show partners their secrets.
+    - name: WEBHOOKS_SIGNING_KEY
+      valueFrom:
+        secretKeyRef: { name: template-webhooks-signing-key, key: key }
