@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -23,6 +25,7 @@ import java.net.ConnectException;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -67,10 +70,13 @@ class WebhooksIntegrationTest {
 
     private final List<Sent> sent = new ArrayList<>();
     private long offset;
-    private Instant now = Instant.parse("2026-06-01T12:00:00Z");
+    private Instant now;
 
     @BeforeEach
     void clean() throws Exception {
+        // Deliveries are due from the database's clock when they're queued: start after it, once the
+        // context is up (whole seconds, so times compare exactly with Postgres). The first retry is 30 s away.
+        now = Instant.now().plusSeconds(5).truncatedTo(ChronoUnit.SECONDS);
         jdbc.sql("truncate webhook_deliveries, webhook_messages, webhook_subscriptions, applied_events").update();
         reset(transport, auditor);
         sent.clear();
@@ -78,11 +84,12 @@ class WebhooksIntegrationTest {
         answer(200);
     }
 
+    // doAnswer, not when(...): re-stubbing with when() calls the previous stub once.
     private void answer(int status) throws Exception {
-        when(transport.post(any(), any(), any())).thenAnswer(i -> {
+        doAnswer(i -> {
             sent.add(new Sent(i.getArgument(0), i.getArgument(1), i.getArgument(2)));
             return new Transport.Answer(status, null);
-        });
+        }).when(transport).post(any(), any(), any());
     }
 
     private Event event(String type, String data) {
@@ -158,11 +165,11 @@ class WebhooksIntegrationTest {
         subscribe("sub-1", "acme", "[\"*\"]", "");
         message("m-1", "order.shipped");
         message("m-2", "order.shipped");
-        when(transport.post(any(), any(), any())).thenReturn(new Transport.Answer(429, Duration.ofDays(3)));
+        doReturn(new Transport.Answer(429, Duration.ofDays(3))).when(transport).post(any(), any(), any());
         deliverer.deliverDue(now);
         assertThat(jdbc.sql("select min(next_at) from webhook_deliveries").query(java.sql.Timestamp.class).single()
                 .toInstant()).isEqualTo(now.plus(Duration.ofDays(1)));
-        when(transport.post(any(), any(), any())).thenReturn(new Transport.Answer(410, null));
+        doReturn(new Transport.Answer(410, null)).when(transport).post(any(), any(), any());
         deliverer.deliverDue(now.plus(Duration.ofDays(1)));
         assertThat(delivery("m-1:sub-1")).containsEntry("status", "failed").containsEntry("reason", "gone");
     }
@@ -172,12 +179,14 @@ class WebhooksIntegrationTest {
         subscribe("sub-1", "acme", "[\"*\"]", "");
         message("m-1", "order.shipped");
         message("m-2", "order.shipped");
-        when(transport.post(any(), any(), any())).thenThrow(new Destinations.BlockedAddressException("x"))
-                .thenThrow(new ConnectException("refused"));
+        doAnswer(i -> {
+            Map<String, String> headers = i.getArgument(1);
+            throw "m-1".equals(headers.get("webhook-id")) ? new Destinations.BlockedAddressException("x")
+                    : new ConnectException("refused");
+        }).when(transport).post(any(), any(), any());
         deliverer.deliverDue(now);
-        List<String> statuses = jdbc.sql("select status || ':' || coalesce(reason, '') from webhook_deliveries order by id")
-                .query(String.class).list();
-        assertThat(statuses).containsExactlyInAnyOrder("failed:blocked_address", "pending:");
+        assertThat(delivery("m-1:sub-1")).containsEntry("status", "failed").containsEntry("reason", "blocked_address");
+        assertThat(delivery("m-2:sub-1")).containsEntry("status", "pending").containsEntry("attempts", 1);
     }
 
     @Test
